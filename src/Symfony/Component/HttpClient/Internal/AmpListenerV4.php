@@ -51,6 +51,7 @@ class AmpListenerV4 implements EventListener
 
     public function startRequest(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'startRequest');
         $this->info['start_time'] ??= microtime(true);
         ($this->onProgress)();
 
@@ -59,6 +60,7 @@ class AmpListenerV4 implements EventListener
 
     public function startDnsResolution(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'startDnsResolution');
         ($this->onProgress)();
 
         return new Success();
@@ -66,6 +68,7 @@ class AmpListenerV4 implements EventListener
 
     public function startConnectionCreation(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'startConnectionCreation');
         ($this->onProgress)();
 
         return new Success();
@@ -73,6 +76,7 @@ class AmpListenerV4 implements EventListener
 
     public function startTlsNegotiation(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'startTlsNegotiation');
         ($this->onProgress)();
 
         return new Success();
@@ -80,6 +84,7 @@ class AmpListenerV4 implements EventListener
 
     public function startSendingRequest(Request $request, Stream $stream): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'startSendingRequest');
         $host = $stream->getRemoteAddress()->getHost();
         $this->info['primary_ip'] = $host;
 
@@ -133,6 +138,7 @@ class AmpListenerV4 implements EventListener
 
     public function completeSendingRequest(Request $request, Stream $stream): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'completeSendingRequest');
         ($this->onProgress)();
 
         return new Success();
@@ -140,6 +146,7 @@ class AmpListenerV4 implements EventListener
 
     public function startReceivingResponse(Request $request, Stream $stream): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'startReceivingResponse');
         $this->info['starttransfer_time'] = microtime(true) - $this->info['start_time'];
         ($this->onProgress)();
 
@@ -148,6 +155,7 @@ class AmpListenerV4 implements EventListener
 
     public function completeReceivingResponse(Request $request, Stream $stream): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'completeReceivingResponse');
         $this->handle = null;
         ($this->onProgress)();
 
@@ -156,6 +164,7 @@ class AmpListenerV4 implements EventListener
 
     public function completeDnsResolution(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'completeDnsResolution');
         $this->info['namelookup_time'] = microtime(true) - $this->info['start_time'];
         ($this->onProgress)();
 
@@ -164,6 +173,7 @@ class AmpListenerV4 implements EventListener
 
     public function completeConnectionCreation(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'completeConnectionCreation');
         $this->info['connect_time'] = microtime(true) - $this->info['start_time'];
         ($this->onProgress)();
 
@@ -172,6 +182,7 @@ class AmpListenerV4 implements EventListener
 
     public function completeTlsNegotiation(Request $request): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'completeTlsNegotiation');
         ($this->onProgress)();
 
         return new Success();
@@ -179,6 +190,7 @@ class AmpListenerV4 implements EventListener
 
     public function abort(Request $request, \Throwable $cause): Promise
     {
+        $this->info['debug'] .= sprintf("[%.3f] %s\n", hrtime(true) / 1E9 - ($GLOBALS['__probe_t0'] ?? 0), 'abort');
         return new Success();
     }
 }

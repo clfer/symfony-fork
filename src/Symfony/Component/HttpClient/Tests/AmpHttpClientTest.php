@@ -110,7 +110,12 @@ class AmpHttpClientTest extends HttpClientTestCase
 
         foreach ($client->stream($response) as $chunk) {
             if ($chunk->isLast()) {
-                $this->assertLessThan(0.5, (hrtime(true) - $lastData) / 1E9);
+                $d = (hrtime(true) - $lastData) / 1E9;
+                file_put_contents(sys_get_temp_dir().'/probe-dur.log', sprintf("END %s %.4f\n", $path, $d), \FILE_APPEND);
+                if ($d > (float) (getenv("PROBE_SLOW") ?: 0.3)) {
+                    file_put_contents(sys_get_temp_dir().'/probe-slow.log', "=== END $path $d\n".$response->getInfo('debug'), \FILE_APPEND);
+                }
+                $this->assertLessThan(0.5, $d);
             } elseif ('' !== $chunk->getContent()) {
                 $lastData = hrtime(true);
             }
@@ -120,6 +125,7 @@ class AmpHttpClientTest extends HttpClientTestCase
     public function testFailureBeforeHeadersIsNotDelayed()
     {
         $client = $this->getHttpClient(__FUNCTION__);
+        $GLOBALS['__probe_t0'] = hrtime(true) / 1E9;
         $response = $client->request('POST', 'http://localhost:'.self::port().'/post', ['body' => static function () {
             throw new \RuntimeException('Cannot read the body.');
         }]);
@@ -133,7 +139,12 @@ class AmpHttpClientTest extends HttpClientTestCase
             $this->assertSame('Cannot read the body.', $e->getMessage());
         }
 
-        $this->assertLessThan(0.5, (hrtime(true) - $start) / 1E9);
+        $d = (hrtime(true) - $start) / 1E9;
+        file_put_contents(sys_get_temp_dir().'/probe-dur.log', sprintf("FBH %.4f\n", $d), \FILE_APPEND);
+        if ($d > (float) (getenv("PROBE_SLOW") ?: 0.3)) {
+            file_put_contents(sys_get_temp_dir().'/probe-slow.log', "=== FBH $d\n".$response->getInfo('debug'), \FILE_APPEND);
+        }
+        $this->assertLessThan(0.5, $d);
     }
 
     #[TestWith(['GET'])]
@@ -141,15 +152,25 @@ class AmpHttpClientTest extends HttpClientTestCase
     public function testCompletedResponseDoesNotBlockOtherResponses(string $method)
     {
         $client = $this->getHttpClient(__FUNCTION__);
+        $GLOBALS['__probe_t0'] = hrtime(true) / 1E9;
         $completed = $client->request($method, 'http://localhost:'.self::port().'/head');
         $this->assertSame(200, $completed->getStatusCode());
+        $tHead = hrtime(true) / 1E9 - $GLOBALS['__probe_t0'];
 
         $response = $client->request('GET', 'http://localhost:'.self::port().'/', ['timeout' => 2]);
 
         $start = hrtime(true);
-        $response->getContent();
+        try {
+            $response->getContent();
+        } finally {
+            $d = (hrtime(true) - $start) / 1E9;
+            file_put_contents(sys_get_temp_dir().'/probe-dur.log', sprintf("CRD %s %.4f head=%.3f ip=%s\n", $method, $d, $tHead, $response->getInfo('primary_ip')), \FILE_APPEND);
+            if ($d > (float) (getenv("PROBE_SLOW") ?: 0.3)) {
+                file_put_contents(sys_get_temp_dir().'/probe-slow.log', "=== CRD $method $d\n--- HEAD\n".$completed->getInfo('debug')."--- GET\n".$response->getInfo('debug'), \FILE_APPEND);
+            }
+        }
 
-        $this->assertLessThan(0.5, (hrtime(true) - $start) / 1E9);
+        $this->assertLessThan(0.5, $d);
     }
 
     public function testCanceledResponsesDoNotLeakActivity()
