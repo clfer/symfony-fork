@@ -257,6 +257,13 @@ class TranslationExtractCommandTest extends TestCase
         $this->fs = new Filesystem();
         $this->translationDir = tempnam(sys_get_temp_dir(), 'sf_translation_');
         $this->fs->remove($this->translationDir);
+        if (getenv('FIX35_INJECT')) {
+            // fix-35 repro (not for upstream): tests of other suites (other processes) call tempnam('sf_…') right now
+            static $helper, $pipes;
+            $helper ??= proc_open([\PHP_BINARY, \dirname(__DIR__, 6).'/.github/fix35-helper.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
+            fwrite($pipes[0], $this->translationDir."\n");
+            fwrite(\STDERR, "fix-35 inject: test dir {$this->translationDir}: ".trim(fgets($pipes[1]))."\n");
+        }
         $this->fs->mkdir($this->translationDir.'/translations');
         $this->fs->mkdir($this->translationDir.'/templates');
     }
