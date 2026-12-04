@@ -83,7 +83,7 @@ class TranslationDebugCommandTest extends TestCase
     {
         $this->fs->remove($this->translationDir);
         $this->fs = new Filesystem();
-        $this->translationDir = tempnam(sys_get_temp_dir(), 'sf_translation_');
+        $this->translationDir = sys_get_temp_dir().'/sf_framework-bundle_'.hash('xxh32', __FILE__);
         $this->fs->remove($this->translationDir);
         $this->fs->mkdir($this->translationDir.'/translations');
         $this->fs->mkdir($this->translationDir.'/templates');
@@ -164,7 +164,7 @@ class TranslationDebugCommandTest extends TestCase
     protected function setUp(): void
     {
         $this->fs = new Filesystem();
-        $this->translationDir = tempnam(sys_get_temp_dir(), 'sf_translation_');
+        $this->translationDir = sys_get_temp_dir().'/sf_framework-bundle_'.hash('xxh32', __FILE__);
         $this->fs->remove($this->translationDir);
         $this->fs->mkdir($this->translationDir.'/translations');
         $this->fs->mkdir($this->translationDir.'/templates');
