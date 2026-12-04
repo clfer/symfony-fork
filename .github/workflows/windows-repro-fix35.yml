@@ -73,6 +73,14 @@ jobs:
           php -r "echo 'SQLite ', SQLite3::version()['versionString'], PHP_EOL;"
           exit 0
 
+      - name: Stress - setUp pattern alone and in parallel
+        continue-on-error: true
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          php .github/fix35-stress.php master 1 20000
+          php .github/fix35-stress.php master 8 5000
+          php .github/fix35-stress.php master 8 5000 4
+
       - name: Probe - tempnam reuse
         continue-on-error: true
         run: |
