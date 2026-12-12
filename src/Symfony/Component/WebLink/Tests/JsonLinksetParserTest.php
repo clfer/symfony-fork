@@ -163,13 +163,15 @@ class JsonLinksetParserTest extends TestCase
     }
 
     #[DataProvider('provideDocumentsOfGrowingSize')]
-    public function testParseTimeGrowsLinearly(string $input, string $sixteenTimesLongerInput, int $linkCount)
+    public function testParseTimeGrowsLinearly(string $input, string $sixteenTimesLongerInput, int $linkCount, int $repeat)
     {
-        $time = function (string $input): int {
+        $time = function (string $input, int $times): int {
             $best = \PHP_INT_MAX;
             for ($i = 0; $i < 3; ++$i) {
                 $start = hrtime(true);
-                $this->parser->parse($input);
+                for ($j = 0; $j < $times; ++$j) {
+                    $this->parser->parse($input);
+                }
                 $best = min($best, hrtime(true) - $start);
             }
 
@@ -178,17 +180,19 @@ class JsonLinksetParserTest extends TestCase
 
         self::assertCount($linkCount, $this->parser->parse($sixteenTimesLongerInput)->getLinks());
 
-        // 16 times more input: linear parsing takes about 16 times longer, quadratic parsing 256 times longer
-        self::assertLessThan(64 * $time($input), $time($sixteenTimesLongerInput));
+        // 16 times more input: linear parsing takes about 16 times longer, quadratic parsing 256 times longer.
+        // Both measurements parse as much input, and are repeated to last several milliseconds,
+        // so that a CPU shared with other processes slows them down alike.
+        self::assertLessThan(4 * $time($input, 16 * $repeat), $time($sixteenTimesLongerInput, $repeat));
     }
 
     public static function provideDocumentsOfGrowingSize(): iterable
     {
         $targets = static fn (int $count) => json_encode(['linkset' => [['item' => array_fill(0, $count, ['href' => '/a'])]]]);
-        yield 'targets' => [$targets(1250), $targets(20000), 20000];
+        yield 'targets' => [$targets(1250), $targets(20000), 20000, 1];
 
         $attributes = static fn (int $count) => json_encode(['linkset' => [['item' => [['href' => '/a'] + array_fill_keys(array_map(static fn ($i) => 'a'.$i, range(1, $count)), 'b')]]]]);
-        yield 'attributes' => [$attributes(250), $attributes(4000), 1];
+        yield 'attributes' => [$attributes(250), $attributes(4000), 1, 16];
     }
 
     #[DataProvider('provideInvalidDocuments')]
