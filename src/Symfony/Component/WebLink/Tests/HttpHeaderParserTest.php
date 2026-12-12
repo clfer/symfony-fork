@@ -80,14 +80,16 @@ class HttpHeaderParserTest extends TestCase
     }
 
     #[DataProvider('provideHeadersOfGrowingSize')]
-    public function testParseTimeGrowsLinearly(string $header, string $sixteenTimesLongerHeader, int $linkCount)
+    public function testParseTimeGrowsLinearly(string $header, string $sixteenTimesLongerHeader, int $linkCount, int $repeat)
     {
         $parser = new HttpHeaderParser();
-        $time = static function (string $header) use ($parser): int {
+        $time = static function (string $header, int $times) use ($parser): int {
             $best = \PHP_INT_MAX;
             for ($i = 0; $i < 3; ++$i) {
                 $start = hrtime(true);
-                $parser->parse($header);
+                for ($j = 0; $j < $times; ++$j) {
+                    $parser->parse($header);
+                }
                 $best = min($best, hrtime(true) - $start);
             }
 
@@ -96,16 +98,18 @@ class HttpHeaderParserTest extends TestCase
 
         self::assertCount($linkCount, $parser->parse($sixteenTimesLongerHeader)->getLinks());
 
-        // 16 times more input: linear parsing takes about 16 times longer, quadratic parsing 256 times longer
-        self::assertLessThan(64 * $time($header), $time($sixteenTimesLongerHeader));
+        // 16 times more input: linear parsing takes about 16 times longer, quadratic parsing 256 times longer.
+        // Both measurements parse as much input, and are repeated to last several milliseconds,
+        // so that a CPU shared with other processes slows them down alike.
+        self::assertLessThan(4 * $time($header, 16 * $repeat), $time($sixteenTimesLongerHeader, $repeat));
     }
 
     public static function provideHeadersOfGrowingSize(): iterable
     {
-        yield 'links' => [str_repeat('<>', 1250), str_repeat('<>', 20000), 20000];
+        yield 'links' => [str_repeat('<>', 1250), str_repeat('<>', 20000), 20000, 1];
 
         $parameters = static fn (int $count) => '<>'.implode('', array_map(static fn ($i) => ';p'.$i, range(1, $count)));
-        yield 'parameters' => [$parameters(250), $parameters(4000), 1];
+        yield 'parameters' => [$parameters(250), $parameters(4000), 1, 16];
     }
 
     /**
