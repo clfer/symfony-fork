@@ -31,6 +31,13 @@ class RouterTest extends TestCase
     {
         $this->cacheDir = tempnam(sys_get_temp_dir(), 'sf_router_');
         unlink($this->cacheDir);
+        if (getenv("FIX48_INJECT")) {
+            // fix-48 repro (not for upstream): a test of another suite (another process) calls tempnam("sf_...") right now
+            static $helper, $pipes;
+            $helper ??= proc_open([\PHP_BINARY, \dirname(__DIR__, 5)."/.github/fix48-helper.php"], [0 => ["pipe", "r"], 1 => ["pipe", "w"]], $pipes);
+            fwrite($pipes[0], $this->cacheDir."\n");
+            fwrite(\STDERR, "fix-48 inject: cache dir {$this->cacheDir}: ".trim(fgets($pipes[1]))."\n");
+        }
         mkdir($this->cacheDir);
     }
 
