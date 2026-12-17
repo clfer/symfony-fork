@@ -1,0 +1,160 @@
+name: Windows flaky repro fix-38
+
+# fix-38 (HttpClientTestCase::testPauseReplace over its 5 s bound on Windows): where do the seconds go?
+# Same setup as windows.yml "x86 / minimal-exts / lowest-php" of 7.4; the test and the server fixture log the
+# timing of each phase (FIX38_LOG), and a sampler logs the runner's load counters every second.
+# - mode ci: exactly the upstream "Run tests" step (HttpClient in a background job, the whole src\Symfony 10 s later)
+# - mode loop: the same foreground run, but the background job loops testPauseReplace of the Native-based classes
+# Never meant for an upstream PR.
+on:
+  push: { branches: [ 'ci-repro-fix38', 'ci-repro-fix38-*' ] }
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    name: x86 / minimal-exts / lowest-php (${{ matrix.mode }} ${{ matrix.shard }})
+    runs-on: windows-2022
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [ ci, loop ]
+        shard: [ 1, 2, 3, 4, 5, 6 ]
+        exclude:
+          - { mode: loop, shard: 5 }
+          - { mode: loop, shard: 6 }
+
+    defaults:
+      run:
+        shell: pwsh
+
+    env:
+      COMPOSER_NO_INTERACTION: '1'
+      ANSICON: '121x90 (121x90)'
+      SYMFONY_PHPUNIT_DISABLE_RESULT_CACHE: '1'
+      SYMFONY_PHPUNIT_MAX_PARALLEL: '12'
+
+    steps:
+      - name: Setup Git
+        run: |
+          git config --global core.autocrlf false
+          git config --global user.email ""
+          git config --global user.name "Symfony"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Setup PHP
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          mkdir c:\php && cd c:\php
+          iwr -MaximumRetryCount 5 -RetryIntervalSec 10 -outf php.zip https://github.com/symfony-tools/binary-utils/releases/download/v0.1/php-8.2.0-Win32-vs16-x86.zip
+          7z x php.zip -y >nul
+          Copy php.ini-development php.ini
+          "memory_limit=-1" >> php.ini
+          "serialize_precision=-1" >> php.ini
+          "max_execution_time=1200" >> php.ini
+          "post_max_size=2047M" >> php.ini
+          "upload_max_filesize=2047M" >> php.ini
+          "date.timezone=`"America/Los_Angeles`"" >> php.ini
+          "extension_dir=ext" >> php.ini
+          "extension=php_xsl.dll" >> php.ini
+          "extension=php_mbstring.dll" >> php.ini
+          "extension=php_openssl.dll" >> php.ini
+          "extension=php_curl.dll" >> php.ini
+          "intl.default_locale=en" >> php.ini
+          "intl.error_level=0" >> php.ini
+          cd ${{ github.workspace }}
+          iwr -MaximumRetryCount 5 -RetryIntervalSec 10 -outf composer.phar https://getcomposer.org/download/latest-stable/composer.phar
+
+      - name: Install dependencies
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          mkdir $env:APPDATA\Composer && Copy .github\composer-config.json $env:APPDATA\Composer\config.json
+
+          $env:SYMFONY_VERSION=(Select-String -CaseSensitive -Pattern " VERSION =" -SimpleMatch -Path src/Symfony/Component/HttpKernel/Kernel.php | Select Line | Select-String -Pattern "([0-9][0-9]*\.[0-9])").Matches.Value
+          $env:COMPOSER_ROOT_VERSION=$env:SYMFONY_VERSION + ".x-dev"
+
+          php .github/build-packages.php HEAD^ $env:SYMFONY_VERSION src\Symfony\Bridge\PhpUnit
+          php composer.phar update --no-progress --ansi
+
+      - name: Install PHPUnit
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+
+          php phpunit install
+
+          # curl makes composer fast, but we want to disable it for this job
+          (Get-Content -Raw c:\php\php.ini) -replace 'extension=php_curl\.dll', ';extension=php_curl.dll' | Set-Content c:\php\php.ini
+
+      - name: Run tests (${{ matrix.mode }})
+        continue-on-error: true
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          $x = 0
+          $workingDir = $PWD.Path
+          $env:FIX38_LOG = "$workingDir\fix38.jsonl"
+          Write-Host "processors: $env:NUMBER_OF_PROCESSORS, start: $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000)"
+
+          $sampler = Start-Job -ScriptBlock {
+            Get-Counter -Counter '\Processor(_Total)\% Processor Time','\System\Processor Queue Length','\Memory\Available MBytes','\PhysicalDisk(_Total)\% Disk Time' -SampleInterval 1 -Continuous | ForEach-Object {
+              $t = ([DateTimeOffset]$_.Timestamp).ToUnixTimeMilliseconds() / 1000
+              $v = $_.CounterSamples | ForEach-Object { [math]::Round($_.CookedValue, 1) }
+              Add-Content -Path "$using:workingDir\counters.csv" -Value ("$t," + ($v -join ','))
+            }
+          }
+
+          Remove-Item -Path src\Symfony\Bridge\PhpUnit -Recurse
+          rm src\Symfony\Component\HttpClient\phpunit.xml.dist
+
+          if ('${{ matrix.mode }}' -eq 'ci') {
+            # HttpClient tests need to run separately, they timeout otherwise
+            $hcJob = Start-Job -ScriptBlock {
+              Set-Location $using:workingDir
+              & php phpunit src\Symfony\Component\HttpClient --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group network --exclude-group transient-on-windows --log-junit "$using:workingDir\hc-junit.xml" 2>&1 | Out-File -FilePath "hc.log" -Encoding utf8
+              return $LASTEXITCODE
+            }
+          } else {
+            $hcJob = Start-Job -ScriptBlock {
+              Set-Location $using:workingDir
+              $n = 0
+              while (-not (Test-Path "$using:workingDir\fg.done")) {
+                foreach ($class in 'AsyncDecoratorTraitTest', 'NativeHttpClientTest', 'AmpHttpClientTest') {
+                  & php phpunit "src\Symfony\Component\HttpClient\Tests\$class.php" --filter testPauseReplace 2>&1 | Out-File -FilePath "hc.log" -Append -Encoding utf8
+                  $n++
+                }
+              }
+              return $n
+            }
+          }
+          sleep 10
+
+          & php phpunit src\Symfony --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group network --exclude-group transient-on-windows
+          if ($LASTEXITCODE -ne 0) { $x = 1 }
+          New-Item -ItemType File -Path "$workingDir\fg.done" | Out-Null
+          Write-Host "foreground done: $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000)"
+
+          Wait-Job $hcJob | Out-Null
+          $hcExit = Receive-Job $hcJob
+          Stop-Job $sampler
+          $clean = (Get-Content -Raw "hc.log") -replace "\x1b\[[0-9;]*m", ''
+          Write-Host ($clean -split "`n" | Select-String -Pattern '(^\d+\) |Failed asserting|^OK \(|^Tests:|^Time:)' | Select-Object -Last 60)
+          Write-Host "HttpClient job returned: $hcExit"
+          php .github\repro\fix38-summary.php fix38.jsonl counters.csv
+
+      - name: Upload the timing logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fix38-${{ matrix.mode }}-${{ matrix.shard }}
+          path: |
+            fix38.jsonl
+            counters.csv
+            hc.log
+            hc-junit.xml
+          if-no-files-found: warn

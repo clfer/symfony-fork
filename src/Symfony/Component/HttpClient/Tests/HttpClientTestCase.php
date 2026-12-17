@@ -330,12 +330,31 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
     public function testPauseReplace()
     {
         $client = $this->getHttpClient(__FUNCTION__);
-        $response = $client->request('GET', 'http://localhost:'.self::port().'/');
+        $fix38Id = substr(strrchr(static::class, '\\'), 1).'-'.getmypid().'-'.bin2hex(random_bytes(3));
+        $fix38Req = hrtime(true);
+        $response = $client->request('GET', 'http://localhost:'.self::port().'/?fix38='.$fix38Id);
 
+        $fix38H0 = hrtime(true);
         $time = microtime(true);
         $response->getInfo('pause_handler')(10);
         $response->getInfo('pause_handler')(0.5);
-        $this->assertSame(200, $response->getStatusCode());
+        $fix38H1 = hrtime(true);
+        $fix38Status = $response->getStatusCode();
+        $fix38H2 = hrtime(true);
+        $fix38M2 = microtime(true);
+        if ($fix38Log = getenv('FIX38_LOG')) {
+            $i = $response->getInfo();
+            file_put_contents($fix38Log, json_encode([
+                'side' => 'client', 'id' => $fix38Id, 'pid' => getmypid(), 't0' => $time,
+                'request_s' => ($fix38H0 - $fix38Req) / 1E9, 'pause_calls_s' => ($fix38H1 - $fix38H0) / 1E9,
+                'window_wall_s' => $fix38M2 - $time, 'window_hr_s' => ($fix38H2 - $fix38H0) / 1E9,
+                'open_at_s' => ($i['start_time'] ?? 0) ? $i['start_time'] - $time : null,
+                'namelookup_s' => $i['namelookup_time'] ?? null, 'connect_s' => $i['connect_time'] ?? null,
+                'pretransfer_s' => $i['pretransfer_time'] ?? null, 'starttransfer_s' => $i['starttransfer_time'] ?? null,
+                'total_s' => $i['total_time'] ?? null, 'primary_ip' => $i['primary_ip'] ?? null, 'http_code' => $fix38Status,
+            ])."\n", \FILE_APPEND | \LOCK_EX);
+        }
+        $this->assertSame(200, $fix38Status);
         $this->assertGreaterThanOrEqual(0.5, microtime(true) - $time);
         $this->assertLessThanOrEqual(5, microtime(true) - $time);
     }

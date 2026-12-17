@@ -7,6 +7,17 @@ if ('cli-server' !== \PHP_SAPI) {
 
 $port = getenv('SYMFONY_HTTP_CLIENT_TEST_PORT') ?: 8057;
 
+// fix-38 CI repro (not for upstream): server-side timing of every request
+if ($fix38Log = getenv('FIX38_LOG')) {
+    $fix38Start = microtime(true);
+    register_shutdown_function(static function () use ($fix38Log, $fix38Start) {
+        file_put_contents($fix38Log, json_encode([
+            'side' => 'server', 'uri' => $_SERVER['REQUEST_URI'] ?? '', 'port' => $_SERVER['SERVER_PORT'] ?? '', 'pid' => getmypid(),
+            'request_time' => $_SERVER['REQUEST_TIME_FLOAT'] ?? null, 'script_start' => $fix38Start, 'script_end' => microtime(true),
+        ])."\n", \FILE_APPEND | \LOCK_EX);
+    });
+}
+
 $vars = [];
 
 if (!$_POST) {
