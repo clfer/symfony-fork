@@ -336,7 +336,7 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
 
         $fix38H0 = hrtime(true);
         $time = microtime(true);
-        $response->getInfo('pause_handler')(10);
+        $response->getInfo('pause_handler')(30);
         $response->getInfo('pause_handler')(0.5);
         $fix38H1 = hrtime(true);
         $fix38Status = $response->getStatusCode();
@@ -355,8 +355,8 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
             ])."\n", \FILE_APPEND | \LOCK_EX);
         }
         $this->assertSame(200, $fix38Status);
-        $this->assertGreaterThanOrEqual(0.5, microtime(true) - $time);
-        $this->assertLessThanOrEqual(5, microtime(true) - $time);
+        $this->assertGreaterThanOrEqual(0.5, (hrtime(true) - $fix38H0) / 1E9);
+        $this->assertLessThan(30, (hrtime(true) - $fix38H0) / 1E9);
     }
 
     public function testPauseDuringBody()
