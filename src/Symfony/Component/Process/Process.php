@@ -92,8 +92,6 @@ class Process implements \IteratorAggregate
     private bool $pty;
     private array $options = ['suppress_errors' => true, 'bypass_shell' => true];
     private array $ignoredSignals = [];
-    /** @var list<array{'out'|'err', string}> */
-    private array $startOutput = [];
 
     private WindowsPipes|UnixPipes $processPipes;
 
@@ -431,22 +429,7 @@ class Process implements \IteratorAggregate
             $GLOBALS['FIX51_INJECT_START'] = true;
         }
 
-        // updateStatus() can already read some output: keep it for the callback of waitUntil(), which is not known yet
-        $previousCallback = $this->callback;
-        $this->callback = $startCallback = function (string $type, string $data) use ($previousCallback): bool {
-            $this->startOutput[] = [$type, $data];
-
-            return $previousCallback($type, $data);
-        };
-
-        try {
-            $this->updateStatus(false);
-        } finally {
-            // close() unsets the callback once the process is terminated
-            if ($startCallback === $this->callback) {
-                $this->callback = $previousCallback;
-            }
-        }
+        $this->updateStatus(false);
         $this->checkTimeout();
     }
 
@@ -553,12 +536,6 @@ class Process implements \IteratorAggregate
         };
 
         try {
-            $startOutput = $this->startOutput;
-            $this->startOutput = [];
-            foreach ($startOutput as [$type, $data]) {
-                $ready = $callback($type, $data) || $ready;
-            }
-
             $this->updateStatus(false);
 
             if (!$this->processPipes->haveReadSupport()) {
@@ -1556,7 +1533,6 @@ class Process implements \IteratorAggregate
         $this->stderr = fopen('php://temp/maxmemory:'.(1024 * 1024), 'w+');
         $this->process = null;
         $this->latestSignal = null;
-        $this->startOutput = [];
         $this->status = self::STATUS_READY;
         $this->incrementalOutputOffset = 0;
         $this->incrementalErrorOutputOffset = 0;
