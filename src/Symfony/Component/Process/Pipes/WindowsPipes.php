@@ -133,6 +133,10 @@ class WindowsPipes extends AbstractPipes
     {
         $this->unblock();
         $w = $this->write();
+        if ($GLOBALS['FIX51_INJECT_START'] ?? false) { // CI repro fix-51
+            $GLOBALS['FIX51_INJECT_START'] = false;
+            usleep(500000);
+        }
         $read = $r = $e = [];
 
         if ($blocking) {

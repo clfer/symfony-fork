@@ -426,6 +426,11 @@ class Process implements \IteratorAggregate
             return;
         }
 
+        if (getenv('FIX51_INJECT')) { // CI repro fix-51: the child boots, then gets the CPU between the write and the read below
+            usleep(500000);
+            $GLOBALS['FIX51_INJECT_START'] = true;
+        }
+
         // updateStatus() can already read some output: keep it for the callback of waitUntil(), which is not known yet
         $previousCallback = $this->callback;
         $this->callback = $startCallback = function (string $type, string $data) use ($previousCallback): bool {
