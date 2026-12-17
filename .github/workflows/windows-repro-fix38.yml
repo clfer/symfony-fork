@@ -16,7 +16,7 @@ jobs:
   repro:
     name: x86 / minimal-exts / lowest-php (${{ matrix.mode }} ${{ matrix.shard }})
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -139,7 +139,8 @@ jobs:
           New-Item -ItemType File -Path "$workingDir\fg.done" | Out-Null
           Write-Host "foreground done: $([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000)"
 
-          Wait-Job $hcJob | Out-Null
+          # an AmpHttpClientTest process of the loop can hang (seen twice on PHP 8.2.0): don't wait for it forever
+          if (-not (Wait-Job $hcJob -Timeout 300)) { Write-Host "background job still running after 300 s: stopped"; Stop-Job $hcJob }
           $hcExit = Receive-Job $hcJob
           Stop-Job $sampler
           $clean = (Get-Content -Raw "hc.log") -replace "\x1b\[[0-9;]*m", ''
