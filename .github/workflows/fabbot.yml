@@ -9,7 +9,7 @@ permissions:
 jobs:
   call-fabbot:
     name: Fabbot
-    uses: symfony-tools/fabbot/.github/workflows/fabbot.yml@main # zizmor: ignore[unpinned-uses]
+    uses: clfer/fabbot-fork/.github/workflows/fabbot.yml@exception-messages-base
     with:
       package: Symfony
       check_license: true
