@@ -1,0 +1,543 @@
+<?php
+
+/*
+ * This file is part of the Symfony package.
+ *
+ * (c) Fabien Potencier <fabien@symfony.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Symfony\Component\Lock\Tests\Store;
+
+use Doctrine\DBAL\Configuration;
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Exception;
+use Doctrine\DBAL\Exception\TableNotFoundException;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Platforms\AbstractPlatform;
+use Doctrine\DBAL\Platforms\OraclePlatform;
+use Doctrine\DBAL\Platforms\PostgreSQL94Platform;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
+use Doctrine\DBAL\Platforms\SQLitePlatform;
+use Doctrine\DBAL\Platforms\SQLServer2012Platform;
+use Doctrine\DBAL\Platforms\SQLServerPlatform;
+use Doctrine\DBAL\Result;
+use Doctrine\DBAL\Schema\DefaultSchemaManagerFactory;
+use Doctrine\DBAL\Schema\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use Symfony\Component\Lock\Exception\InvalidArgumentException;
+use Symfony\Component\Lock\Exception\LockConflictedException;
+use Symfony\Component\Lock\Key;
+use Symfony\Component\Lock\PersistingStoreInterface;
+use Symfony\Component\Lock\Store\DoctrineDbalStore;
+use Symfony\Component\Lock\Test\AbstractStoreTestCase;
+
+/**
+ * @author Jérémy Derussé <jeremy@derusse.com>
+ */
+#[RequiresPhpExtension('pdo_sqlite')]
+class DoctrineDbalStoreTest extends AbstractStoreTestCase
+{
+    use ExpiringStoreTestTrait;
+    use MysqlDaylightSavingTimeTestTrait;
+
+    protected static string $dbFile;
+
+    public static function setUpBeforeClass(): void
+    {
+        self::$dbFile = tempnam(sys_get_temp_dir(), 'sf_sqlite_lock');
+
+        $config = new Configuration();
+        $config->setSchemaManagerFactory(new DefaultSchemaManagerFactory());
+
+        $store = new DoctrineDbalStore(DriverManager::getConnection(['driver' => 'pdo_sqlite', 'path' => self::$dbFile], $config));
+        $store->createTable();
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        @unlink(self::$dbFile);
+    }
+
+    protected function getClockDelay(): int
+    {
+        return 1000000;
+    }
+
+    public function getStore(): PersistingStoreInterface
+    {
+        $config = new Configuration();
+        if (class_exists(DefaultSchemaManagerFactory::class)) {
+            $config->setSchemaManagerFactory(new DefaultSchemaManagerFactory());
+        }
+
+        return new DoctrineDbalStore(DriverManager::getConnection(['driver' => 'pdo_sqlite', 'path' => self::$dbFile], $config));
+    }
+
+    protected function createMysqlStore(array $params): array
+    {
+        $config = new Configuration();
+        if (class_exists(DefaultSchemaManagerFactory::class)) {
+            $config->setSchemaManagerFactory(new DefaultSchemaManagerFactory());
+        }
+        $conn = DriverManager::getConnection(['driver' => 'pdo_mysql'] + $params, $config);
+
+        return [new DoctrineDbalStore($conn, [], 0.0), $conn->executeStatement(...)];
+    }
+
+    public function testAbortAfterExpiration()
+    {
+        $this->markTestSkipped('Pdo expects a TTL greater than 1 sec. Simulating a slow network is too hard');
+    }
+
+    #[DataProvider('provideDsnWithSQLite')]
+    public function testDsnWithSQLite(string $dsn, ?string $file = null)
+    {
+        $key = new Key(__METHOD__);
+
+        try {
+            $store = new DoctrineDbalStore($dsn);
+
+            $store->save($key);
+            $this->assertTrue($store->exists($key));
+        } finally {
+            if (null !== $file) {
+                @unlink($file);
+            }
+        }
+    }
+
+    public static function provideDsnWithSQLite()
+    {
+        $dbFile = tempnam(sys_get_temp_dir(), 'sf_sqlite_cache');
+        yield 'SQLite file' => ['sqlite://localhost/'.$dbFile.'1', $dbFile.'1'];
+        yield 'SQLite3 file' => ['sqlite3:///'.$dbFile.'3', $dbFile.'3'];
+        yield 'SQLite in memory' => ['sqlite://localhost/:memory:'];
+    }
+
+    #[RequiresPhpExtension('pdo_pgsql')]
+    #[Group('integration')]
+    public function testDsnWithPostgreSQL()
+    {
+        if (!$host = getenv('POSTGRES_HOST')) {
+            $this->markTestSkipped('Missing POSTGRES_HOST env variable');
+        }
+
+        $key = new Key(__METHOD__);
+
+        try {
+            $store = new DoctrineDbalStore('pgsql://postgres:password@'.$host);
+
+            $store->save($key);
+            $this->assertTrue($store->exists($key));
+        } finally {
+            $pdo = new \PDO('pgsql:host='.$host.';user=postgres;password=password');
+            $pdo->exec('DROP TABLE IF EXISTS lock_keys');
+        }
+    }
+
+    #[RequiresPhpExtension('pdo_pgsql')]
+    #[Group('integration')]
+    public function testSaveDoesNotAbortSurroundingPostgresTransactionOnLockContention()
+    {
+        if (!$host = getenv('POSTGRES_HOST')) {
+            $this->markTestSkipped('Missing POSTGRES_HOST env variable');
+        }
+
+        $config = new Configuration();
+        if (class_exists(DefaultSchemaManagerFactory::class)) {
+            $config->setSchemaManagerFactory(new DefaultSchemaManagerFactory());
+        }
+        $conn = DriverManager::getConnection([
+            'driver' => 'pdo_pgsql',
+            'host' => $host,
+            'user' => 'postgres',
+            'password' => 'password',
+        ], $config);
+
+        $resource = uniqid(__METHOD__, true);
+
+        try {
+            $store = new DoctrineDbalStore($conn);
+            $store->createTable();
+
+            $owner = new Key($resource);
+            $store->save($owner);
+
+            $conn->beginTransaction();
+
+            $contender = new Key($resource);
+            try {
+                $store->save($contender);
+                $this->fail('LockConflictedException was expected.');
+            } catch (LockConflictedException) {
+                // expected
+            }
+
+            $this->assertSame('alive', $conn->fetchOne("SELECT 'alive'"), 'The surrounding transaction must remain usable after a lock conflict.');
+            $conn->rollBack();
+        } finally {
+            if ($conn->isTransactionActive()) {
+                $conn->rollBack();
+            }
+            $conn->executeStatement('DROP TABLE IF EXISTS lock_keys');
+        }
+    }
+
+    #[RequiresPhpExtension('pdo_pgsql')]
+    #[Group('integration')]
+    public function testSavePostgresRefreshesSameKeyInsideTransaction()
+    {
+        if (!$host = getenv('POSTGRES_HOST')) {
+            $this->markTestSkipped('Missing POSTGRES_HOST env variable');
+        }
+
+        $config = new Configuration();
+        if (class_exists(DefaultSchemaManagerFactory::class)) {
+            $config->setSchemaManagerFactory(new DefaultSchemaManagerFactory());
+        }
+        $conn = DriverManager::getConnection([
+            'driver' => 'pdo_pgsql',
+            'host' => $host,
+            'user' => 'postgres',
+            'password' => 'password',
+        ], $config);
+
+        try {
+            $store = new DoctrineDbalStore($conn);
+            $store->createTable();
+
+            $key = new Key(uniqid(__METHOD__, true));
+            $store->save($key);
+
+            $conn->beginTransaction();
+            $store->save($key);
+            $this->assertTrue($store->exists($key));
+            $conn->rollBack();
+        } finally {
+            if ($conn->isTransactionActive()) {
+                $conn->rollBack();
+            }
+            $conn->executeStatement('DROP TABLE IF EXISTS lock_keys');
+        }
+    }
+
+    /**
+     * @param class-string<AbstractPlatform>
+     */
+    #[DataProvider('providePlatforms')]
+    public function testCreatesTableInTransaction(string $platform)
+    {
+        $conn = $this->createMock(Connection::class);
+
+        $series = [
+            [$this->stringContains('INSERT INTO'), $this->createStub(TableNotFoundException::class)],
+            [$this->matches('create sql stmt'), 1],
+            [$this->stringContains('INSERT INTO'), 1],
+        ];
+
+        $conn->expects($this->atLeast(3))
+            ->method('executeStatement')
+            ->willReturnCallback(static function ($sql) use (&$series) {
+                if ([$constraint, $return] = array_shift($series)) {
+                    $constraint->evaluate($sql);
+                }
+
+                if ($return instanceof \Exception) {
+                    throw $return;
+                }
+
+                return $return ?? 1;
+            })
+        ;
+
+        $conn->method('isTransactionActive')
+            ->willReturn(true);
+
+        $platform = $this->createStub($platform);
+        $platform->method('getCreateTablesSQL')
+            ->willReturn(['create sql stmt']);
+
+        $conn->method('getDatabasePlatform')
+            ->willReturn($platform);
+
+        $store = new DoctrineDbalStore($conn);
+
+        $key = new Key(__METHOD__);
+
+        $store->save($key);
+    }
+
+    public static function providePlatforms(): \Generator
+    {
+        yield [PostgreSQLPlatform::class];
+
+        // DBAL < 4
+        if (class_exists(PostgreSQL94Platform::class)) {
+            yield [PostgreSQL94Platform::class];
+        }
+
+        if (interface_exists(Exception::class)) {
+            // DBAL 4+
+            yield [SQLitePlatform::class];
+        } else {
+            yield [\Doctrine\DBAL\Platforms\SqlitePlatform::class];
+        }
+
+        yield [SQLServerPlatform::class];
+
+        // DBAL < 4
+        if (class_exists(SQLServer2012Platform::class)) {
+            yield [SQLServer2012Platform::class];
+        }
+    }
+
+    public function testTableCreationInTransactionNotSupported()
+    {
+        $conn = $this->createMock(Connection::class);
+
+        $series = [
+            [$this->stringContains('INSERT INTO'), $this->createStub(TableNotFoundException::class)],
+            [$this->stringContains('INSERT INTO'), 1],
+        ];
+
+        $conn->expects($this->atLeast(2))
+            ->method('executeStatement')
+            ->willReturnCallback(static function ($sql) use (&$series) {
+                if ([$constraint, $return] = array_shift($series)) {
+                    $constraint->evaluate($sql);
+                }
+
+                if ($return instanceof \Exception) {
+                    throw $return;
+                }
+
+                return $return ?? 1;
+            })
+        ;
+
+        $conn->method('isTransactionActive')
+            ->willReturn(true);
+
+        $platform = $this->createStub(AbstractPlatform::class);
+        $platform->method('getCreateTablesSQL')
+            ->willReturn(['create sql stmt']);
+
+        $conn->expects($this->atLeast(2))
+            ->method('getDatabasePlatform');
+
+        $store = new DoctrineDbalStore($conn);
+
+        $key = new Key(__METHOD__);
+
+        $store->save($key);
+    }
+
+    public function testCreatesTableOutsideTransaction()
+    {
+        $conn = $this->createMock(Connection::class);
+
+        $series = [
+            [$this->stringContains('INSERT INTO'), $this->createStub(TableNotFoundException::class)],
+            [$this->matches('create sql stmt'), 1],
+            [$this->stringContains('INSERT INTO'), 1],
+        ];
+
+        $conn->expects($this->atLeast(3))
+            ->method('executeStatement')
+            ->willReturnCallback(static function ($sql) use (&$series) {
+                if ([$constraint, $return] = array_shift($series)) {
+                    $constraint->evaluate($sql);
+                }
+
+                if ($return instanceof \Exception) {
+                    throw $return;
+                }
+
+                return $return ?? 1;
+            })
+        ;
+
+        $conn->method('isTransactionActive')
+            ->willReturn(false);
+
+        $platform = $this->createStub(AbstractPlatform::class);
+        $platform->method('getCreateTablesSQL')
+            ->willReturn(['create sql stmt']);
+
+        $conn->method('getDatabasePlatform')
+            ->willReturn($platform);
+
+        $store = new DoctrineDbalStore($conn);
+
+        $key = new Key(__METHOD__);
+
+        $store->save($key);
+    }
+
+    public function testDsnIsNotExposedInTrace()
+    {
+        if (!class_exists(\SensitiveParameterValue::class)) {
+            $this->markTestSkipped('Sensitive parameter support requires PHP 8.2.');
+        }
+
+        $previous = ini_set('zend.exception_ignore_args', '0');
+        try {
+            new DoctrineDbalStore('pgsql://user:s3cr3t@localhost/db', [], 2.0);
+            $this->fail('An exception should have been thrown.');
+        } catch (InvalidArgumentException $e) {
+            $this->assertStringNotContainsString('s3cr3t', json_encode($e->getTrace(), \JSON_THROW_ON_ERROR));
+        } finally {
+            ini_set('zend.exception_ignore_args', $previous);
+        }
+    }
+
+    public function testConfigureSchemaDifferentDatabase()
+    {
+        $conn = $this->createStub(Connection::class);
+        $dbalStore = new DoctrineDbalStore($conn);
+        $schema = $dbalStore->configureSchema(new Schema(), static fn () => false);
+        $this->assertFalse($schema->hasTable('lock_keys'));
+    }
+
+    public function testConfigureSchemaSameDatabase()
+    {
+        $conn = $this->createStub(Connection::class);
+        $dbalStore = new DoctrineDbalStore($conn);
+        $schema = $dbalStore->configureSchema(new Schema(), static fn () => true);
+        $this->assertTrue($schema->hasTable('lock_keys'));
+    }
+
+    public function testConfigureSchemaTableExists()
+    {
+        if (method_exists(Schema::class, 'edit')) {
+            $schema = (new Schema())->edit()->addTable(new \Doctrine\DBAL\Schema\Table('lock_keys'))->create();
+        } else {
+            $schema = new Schema();
+            $schema->createTable('lock_keys');
+        }
+
+        $conn = $this->createStub(Connection::class);
+        $dbalStore = new DoctrineDbalStore($conn);
+        $schema = $dbalStore->configureSchema($schema, static fn () => true);
+        $table = $schema->getTable('lock_keys');
+        $this->assertSame([], $table->getColumns(), 'The table was not overwritten');
+    }
+
+    /**
+     * @param class-string<AbstractPlatform> $platform
+     */
+    #[DataProvider('provideIntegerExpirationPlatforms')]
+    public function testExpirationIsRoundedUpToTheNextSecond(string $platform, string $expiration)
+    {
+        $result = $this->createStub(Result::class);
+        $result->method('rowCount')->willReturn(1);
+
+        $queries = [];
+        $conn = $this->createStub(Connection::class);
+        $conn->method('getDatabasePlatform')->willReturn($this->createStub($platform));
+        $conn->method('executeStatement')->willReturnCallback(static function (string $sql) use (&$queries) {
+            $queries[] = $sql;
+
+            return 1;
+        });
+        $conn->method('executeQuery')->willReturnCallback(static function (string $sql) use (&$queries, $result) {
+            $queries[] = $sql;
+
+            return $result;
+        });
+
+        $store = new DoctrineDbalStore($conn, [], 0);
+        $key = new Key(__METHOD__);
+        $store->save($key);
+        $store->putOffExpiration($key, 300);
+
+        $this->assertCount(2, $queries);
+        $this->assertStringContainsString("VALUES (?, ?, $expiration + 300)", $queries[0]);
+        $this->assertStringContainsString("SET key_expiration = $expiration + ", $queries[1]);
+    }
+
+    public static function provideIntegerExpirationPlatforms(): iterable
+    {
+        yield 'MySQL' => [AbstractMySQLPlatform::class, 'CEIL(UNIX_TIMESTAMP() + MICROSECOND(NOW(6)) / 1e6'];
+        yield 'PostgreSQL' => [PostgreSQLPlatform::class, 'CEIL(CAST(EXTRACT(epoch FROM statement_timestamp()) AS DOUBLE PRECISION)'];
+        yield 'Oracle' => [OraclePlatform::class, "CEIL((TRUNC(systimestamp AT TIME ZONE 'UTC', 'MI') - DATE '1970-01-01') * 86400 + EXTRACT(SECOND FROM systimestamp)"];
+        yield 'SQL Server' => [SQLServerPlatform::class, "CEILING(CAST(DATEDIFF_BIG(ms, '1970-01-01', SYSUTCDATETIME()) AS FLOAT) / 1000.0"];
+    }
+
+    public function testPostgreSqlClockIsTheTimeOfTheStatement()
+    {
+        $result = $this->createStub(Result::class);
+        $result->method('rowCount')->willReturn(1);
+
+        $queries = [];
+        $conn = $this->createStub(Connection::class);
+        $conn->method('getDatabasePlatform')->willReturn($this->createStub(PostgreSQLPlatform::class));
+        $conn->method('executeStatement')->willReturnCallback(static function (string $sql) use (&$queries) {
+            $queries[] = $sql;
+
+            return 1;
+        });
+        $conn->method('executeQuery')->willReturnCallback(static function (string $sql) use (&$queries, $result) {
+            $queries[] = $sql;
+
+            return $result;
+        });
+        $conn->method('fetchOne')->willReturnCallback(static function (string $sql) use (&$queries) {
+            $queries[] = $sql;
+
+            return 1;
+        });
+
+        $store = new DoctrineDbalStore($conn, [], 1);
+        $key = new Key(__METHOD__);
+        $store->save($key);
+        $store->putOffExpiration($key, 300);
+        $store->exists($key);
+
+        $this->assertCount(4, $queries);
+        foreach ($queries as $sql) {
+            $this->assertStringContainsString('EXTRACT(epoch FROM statement_timestamp())', $sql);
+            $this->assertStringNotContainsStringIgnoringCase('now()', $sql);
+        }
+    }
+
+    public function testOracleClockCountsTheTimeOfDayOnce()
+    {
+        $conn = $this->createMock(Connection::class);
+        $conn->method('getDatabasePlatform')
+            ->willReturn($this->createStub(OraclePlatform::class));
+        $conn->expects($this->once())
+            ->method('executeStatement')
+            ->with($this->stringContains("VALUES (?, ?, CEIL((TRUNC(systimestamp AT TIME ZONE 'UTC', 'MI') - DATE '1970-01-01') * 86400 + EXTRACT(SECOND FROM systimestamp) + 300)"))
+            ->willReturn(1);
+
+        $store = new DoctrineDbalStore($conn, [], 0);
+        $store->save(new Key(__METHOD__));
+    }
+
+    public function testPutOffExpirationKeepsTheFractionalPartOfTheTtl()
+    {
+        $config = new Configuration();
+        $config->setSchemaManagerFactory(new DefaultSchemaManagerFactory());
+        $conn = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'path' => self::$dbFile], $config);
+
+        $key = new Key(__METHOD__);
+        $store = new DoctrineDbalStore($conn);
+
+        $store->save($key);
+        $now = microtime(true);
+        $store->putOffExpiration($key, 1.9);
+
+        $expiration = $conn->fetchOne('SELECT key_expiration FROM lock_keys WHERE key_token = ?', [$key->getState(DoctrineDbalStore::class)]);
+
+        $this->assertGreaterThan($now + 1.5, $expiration);
+    }
+}
+
+// @php-cs-fixer-ignore fully_qualified_strict_types
