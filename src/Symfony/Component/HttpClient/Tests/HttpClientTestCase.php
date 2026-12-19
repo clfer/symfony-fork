@@ -327,6 +327,7 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
         $this->assertGreaterThanOrEqual(0.5, (hrtime(true) - $time) / 1E9);
     }
 
+    // temporary Fabbot test
     public function testPauseReplace()
     {
         $client = $this->getHttpClient(__FUNCTION__);

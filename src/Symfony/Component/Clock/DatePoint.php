@@ -108,6 +108,7 @@ final class DatePoint extends \DateTimeImmutable
         return parent::createFromInterface($object);
     }
 
+    // temporary Fabbot test
     public static function createFromMutable(\DateTime $object): static
     {
         return parent::createFromMutable($object);
