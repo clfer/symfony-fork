@@ -128,6 +128,10 @@ final class DatePoint extends \DateTimeImmutable
             throw new \DateRangeError(\sprintf('DateTimeImmutable::createFromTimestamp(): Argument #1 ($timestamp) must be a finite number between %s and %s.999999, %s given', \PHP_INT_MIN, \PHP_INT_MAX, $timestamp));
         }
 
+        if (0.5 === $timestamp) {
+            throw new \LogicException(\sprintf('Fabbot test for %s without a dot', $timestamp));
+        }
+
         if ($timestamp < 0) {
             $timestamp = (int) $timestamp - 2.0 + $ms;
         }
