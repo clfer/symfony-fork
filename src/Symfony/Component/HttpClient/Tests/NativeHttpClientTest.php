@@ -83,6 +83,31 @@ class NativeHttpClientTest extends HttpClientTestCase
             }
 
             $next = $client->request('GET', 'http://127.0.0.1:'.self::port(8067).'/', ['timeout' => 2]);
+            $GLOBALS['fix55'] = [];
+            $t0 = microtime(true);
+            $e = null;
+            try {
+                $next->getContent();
+            } catch (\Throwable $e) {
+            }
+            $t1 = microtime(true);
+            $log = ['side' => 'client', 'path' => $path, 'length' => $length, 't0' => $t0, 'total' => $t1 - $t0, 'fopen' => $GLOBALS['fix55'], 'error' => $e?->getMessage()];
+            if ($e) {
+                $log['server_running'] = $server->isRunning();
+                try {
+                    $log['retry'] = $client->request('GET', 'http://127.0.0.1:'.self::port(8067).'/?retry', ['timeout' => 30])->getContent();
+                } catch (\Throwable $r) {
+                    $log['retry'] = $r->getMessage();
+                }
+                $log['retry_s'] = microtime(true) - $t1;
+                $log['server_log'] = substr($server->getErrorOutput(), -3000);
+            }
+            if ($f = getenv('FIX55_LOG')) {
+                file_put_contents($f, json_encode($log)."\n", \FILE_APPEND | \LOCK_EX);
+            }
+            if ($e) {
+                throw $e;
+            }
             $this->assertSame('Success', $next->getContent());
 
             $stream = $response->toStream(false);

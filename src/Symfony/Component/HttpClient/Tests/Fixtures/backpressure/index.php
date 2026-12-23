@@ -11,6 +11,13 @@
 
 $path = parse_url($_SERVER['REQUEST_URI'], \PHP_URL_PATH);
 
+if ('8067' === $_SERVER['SERVER_PORT'] && $fix55 = getenv('FIX55_LOG')) {
+    $fix55Start = microtime(true);
+    register_shutdown_function(static function () use ($fix55, $fix55Start) {
+        file_put_contents($fix55, json_encode(['side' => 'server', 'uri' => $_SERVER['REQUEST_URI'], 'recv' => $_SERVER['REQUEST_TIME_FLOAT'], 'start' => $fix55Start, 'end' => microtime(true), 'aborted' => connection_aborted()])."\n", \FILE_APPEND | \LOCK_EX);
+    });
+}
+
 if (!in_array($path, ['/body', '/chunked'], true)) {
     echo 'Success';
 

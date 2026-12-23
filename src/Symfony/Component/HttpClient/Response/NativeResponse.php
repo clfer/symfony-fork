@@ -154,7 +154,12 @@ final class NativeResponse implements ResponseInterface, StreamableInterface
                 }
 
                 // Send request and follow redirects when needed
-                $this->handle = $h = fopen($url, 'r', false, $this->context);
+                $GLOBALS['fix55'][] = [$url, microtime(true), null];
+                try {
+                    $this->handle = $h = fopen($url, 'r', false, $this->context);
+                } finally {
+                    $GLOBALS['fix55'][array_key_last($GLOBALS['fix55'])][2] = microtime(true);
+                }
                 $meta = stream_get_meta_data($h);
                 self::addResponseHeaders($meta['wrapper_data'], $this->info, $this->headers, $this->info['debug']);
 
