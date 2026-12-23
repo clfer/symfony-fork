@@ -514,7 +514,7 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
 
             $second = $client->request('GET', 'http://localhost:'.self::port(8067).'/', ['timeout' => 30]);
 
-            $this->assertSame('Success', $second->getContent());
+            $this->assertSame('Success', self::fix55(static::class.' OutOfOrder', $second));
             $this->assertSame($this->getBackpressureBodyHash(), hash('sha256', stream_get_contents($first->toStream(false))));
         } finally {
             $server->stop();
@@ -1784,5 +1784,21 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
         }
 
         return hash_final($hash);
+    }
+
+    protected static function fix55(string $test, $response): string
+    {
+        $t0 = microtime(true);
+        $e = $content = null;
+        try {
+            return $content = $response->getContent();
+        } catch (\Throwable $e) {
+            throw $e;
+        } finally {
+            if ($f = getenv('FIX55_LOG')) {
+                $i = $response->getInfo();
+                file_put_contents($f, json_encode(['side' => 'client', 'test' => $test, 't0' => $t0, 'total' => microtime(true) - $t0, 'start' => $i['start_time'] ?? null, 'dns' => $i['namelookup_time'] ?? null, 'connect' => $i['connect_time'] ?? null, 'ttfb' => $i['starttransfer_time'] ?? null, 'error' => $e?->getMessage()])."\n", \FILE_APPEND | \LOCK_EX);
+            }
+        }
     }
 }

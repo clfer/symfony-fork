@@ -83,7 +83,7 @@ class NativeHttpClientTest extends HttpClientTestCase
             }
 
             $next = $client->request('GET', 'http://127.0.0.1:'.self::port(8067).'/', ['timeout' => 30]);
-            $this->assertSame('Success', $next->getContent());
+            $this->assertSame('Success', self::fix55(static::class.' Interleaved', $next));
 
             $stream = $response->toStream(false);
             $length += hash_update_stream($actual, $stream);

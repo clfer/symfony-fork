@@ -88,7 +88,6 @@ class AmpHttpClientTest extends HttpClientTestCase
         parent::testTimeoutOnDestruct();
     }
 
-    #[Group('transient-on-windows')]
     public function testBackpressureAllowsOutOfOrderResponseConsumption()
     {
         parent::testBackpressureAllowsOutOfOrderResponseConsumption();
@@ -164,7 +163,7 @@ class AmpHttpClientTest extends HttpClientTestCase
             $this->assertAmpPendingDataIsBounded($state);
 
             $second = $client->request('GET', 'http://localhost:'.self::port(8067).'/');
-            $this->assertSame('Success', $second->getContent());
+            $this->assertSame('Success', self::fix55(static::class.' Releases', $second));
 
             $actual = hash_init('sha256');
             hash_update($actual, $data);
