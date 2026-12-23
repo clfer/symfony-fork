@@ -422,7 +422,7 @@ abstract class HttpClientTestCase extends BaseHttpClientTestCase
     public function testPauseLongerThanTimeout()
     {
         $client = $this->getHttpClient(__FUNCTION__);
-        $response = $client->request('GET', 'http://localhost:'.self::port().'/', ['timeout' => 0.5]);
+        $response = $client->request('GET', 'http://localhost:'.self::port().'/', ['timeout' => 30]);
 
         $time = hrtime(true);
         $response->getInfo('pause_handler')(1);

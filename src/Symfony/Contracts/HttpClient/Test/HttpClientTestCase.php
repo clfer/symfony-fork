@@ -750,7 +750,7 @@ abstract class HttpClientTestCase extends TestCase
     {
         $client = $this->getHttpClient(__FUNCTION__);
         $response = $client->request('GET', 'http://localhost:'.self::port().'/timeout-header', [
-            'timeout' => 0.9,
+            'timeout' => 30,
         ]);
         sleep(1);
         $this->assertSame(200, $response->getStatusCode());

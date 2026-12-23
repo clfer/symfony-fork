@@ -156,7 +156,15 @@ final class NativeResponse implements ResponseInterface, StreamableInterface
                 }
 
                 // Send request and follow redirects when needed
-                if (!$this->handle = $h = fopen($url, 'r', false, $this->context)) {
+                $fix55 = microtime(true);
+                try {
+                    $h = fopen($url, 'r', false, $this->context);
+                } finally {
+                    if (getenv('FIX55_LOG') && 30.0 === (float) $context['http']['timeout']) {
+                        file_put_contents(getenv('FIX55_LOG'), json_encode(['side' => 'client', 'url' => $url, 't0' => $fix55, 'fopen' => microtime(true) - $fix55])."\n", \FILE_APPEND | \LOCK_EX);
+                    }
+                }
+                if (!$this->handle = $h) {
                     throw new TransportException(\sprintf('Connection could not be established for "%s".', implode('', $this->info['url'])));
                 }
 
