@@ -1,0 +1,90 @@
+name: Windows flaky repro
+
+# Reproduce Windows-only flaky tests in a loop. Never meant for an upstream PR.
+on:
+  push: { branches: [ 'ci-repro-fix65' ] }
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    name: x86 / minimal-exts / lowest-php (${{ matrix.variant }})
+    runs-on: windows-2022
+    timeout-minutes: 40
+    strategy: { fail-fast: false, matrix: { variant: [before, after] } }
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      COMPOSER_NO_INTERACTION: '1'
+      SYMFONY_PHPUNIT_DISABLE_RESULT_CACHE: '1'
+
+    steps:
+      - name: Setup Git
+        run: |
+          git config --global core.autocrlf false
+          git config --global user.email ""
+          git config --global user.name "Symfony"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Setup PHP (same as windows.yml minimal-exts)
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          mkdir c:\php && cd c:\php
+          iwr -MaximumRetryCount 5 -RetryIntervalSec 10 -outf php.zip https://github.com/symfony-tools/binary-utils/releases/download/v0.1/php-8.4.1-Win32-vs17-x86.zip
+          7z x php.zip -y >nul
+          Copy php.ini-development php.ini
+          "memory_limit=-1" >> php.ini
+          "serialize_precision=-1" >> php.ini
+          "max_execution_time=1200" >> php.ini
+          "date.timezone=`"America/Los_Angeles`"" >> php.ini
+          "extension_dir=ext" >> php.ini
+          "extension=php_xsl.dll" >> php.ini
+          "extension=php_mbstring.dll" >> php.ini
+          "extension=php_openssl.dll" >> php.ini
+          "extension=php_curl.dll" >> php.ini
+          "extension=php_sqlite3.dll" >> php.ini
+          "extension=php_fileinfo.dll" >> php.ini
+          cd ${{ github.workspace }}
+          iwr -MaximumRetryCount 5 -RetryIntervalSec 10 -outf composer.phar https://getcomposer.org/download/latest-stable/composer.phar
+
+      - name: Install dependencies
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          mkdir $env:APPDATA\Composer && Copy .github\composer-config.json $env:APPDATA\Composer\config.json
+          $env:SYMFONY_VERSION=(Select-String -CaseSensitive -Pattern " VERSION =" -SimpleMatch -Path src/Symfony/Component/HttpKernel/Kernel.php | Select Line | Select-String -Pattern "([0-9][0-9]*\.[0-9])").Matches.Value
+          $env:COMPOSER_ROOT_VERSION=$env:SYMFONY_VERSION + ".x-dev"
+          php .github/build-packages.php HEAD^ $env:SYMFONY_VERSION src\Symfony\Bridge\PhpUnit
+          php composer.phar update --no-progress --ansi
+          php phpunit install
+          exit 0
+
+      - name: Apply the fix
+        if: matrix.variant == 'after'
+        run: git apply .github/repro/fix65.patch
+
+      - name: Idle, then under load
+        run: |
+          $env:Path = 'c:\php;' + $env:Path
+          foreach ($phase in 'idle', 'busy') {
+            if ($phase -eq 'busy') {
+              $burners = 1..(2 * [Environment]::ProcessorCount) | ForEach-Object { Start-Process -PassThru -NoNewWindow c:\php\php.exe -ArgumentList '-r', '"while(true)md5(1);"' }
+            }
+            php .github/repro/probe.php $phase 60
+            $n = 0; $fail = 0; $ok = 0; $end = (Get-Date).AddSeconds(240)
+            while ((Get-Date) -lt $end) {
+              $out = & php phpunit src\Symfony\Component\HttpClient\Tests\GuzzleHttpHandlerTest.php --filter testDelayOptionPausesResponse 2>&1 | Out-String
+              $n++
+              if ($LASTEXITCODE -ne 0) { $fail++; ($out -split "`n") | Select-String 'Failed asserting|Error' | ForEach-Object { Write-Host $_ } }
+              elseif ($out -match 'OK.*1 test') { $ok++ }
+            }
+            Write-Host "RESULT ${{ matrix.variant }} ${phase}: $fail failures, $ok ok / $n"
+          }
+          $burners | Stop-Process -Force
+          exit 0
