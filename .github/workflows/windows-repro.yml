@@ -79,10 +79,10 @@ jobs:
             php .github/repro/probe.php $phase 60
             $n = 0; $fail = 0; $ok = 0; $end = (Get-Date).AddSeconds(240)
             while ((Get-Date) -lt $end) {
-              $out = & php phpunit src\Symfony\Component\HttpClient\Tests\GuzzleHttpHandlerTest.php --filter testDelayOptionPausesResponse 2>&1 | Out-String
+              $out = & php phpunit src\Symfony\Component\HttpClient\Tests\GuzzleHttpHandlerTest.php 2>&1 | Out-String
               $n++
-              if ($LASTEXITCODE -ne 0) { $fail++; ($out -split "`n") | Select-String 'Failed asserting|Error' | ForEach-Object { Write-Host $_ } }
-              elseif ($out -match 'OK.*1 test') { $ok++ }
+              if ($LASTEXITCODE -ne 0) { $fail++; ($out -split "`n") | Select-String '^\d+\) |Failed asserting|^Tests:' | ForEach-Object { Write-Host $_ } }
+              elseif ($out -match 'OK') { $ok++ }
             }
             Write-Host "RESULT ${{ matrix.variant }} ${phase}: $fail failures, $ok ok / $n"
           }
