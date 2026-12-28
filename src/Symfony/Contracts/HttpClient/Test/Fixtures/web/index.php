@@ -7,6 +7,13 @@ if ('cli-server' !== \PHP_SAPI) {
 
 $port = getenv('SYMFONY_HTTP_CLIENT_TEST_PORT') ?: 8057;
 
+if ($fix67Log = getenv('FIX67_LOG')) {
+    $fix67Start = microtime(true);
+    register_shutdown_function(static function () use ($fix67Log, $fix67Start) {
+        file_put_contents($fix67Log, json_encode(['side' => 'server', 'uri' => $_SERVER['REQUEST_URI'] ?? '', 'port' => $_SERVER['SERVER_PORT'] ?? '', 'request_time' => $_SERVER['REQUEST_TIME_FLOAT'] ?? null, 'script_start' => $fix67Start, 'script_end' => microtime(true)])."\n", \FILE_APPEND | \LOCK_EX);
+    });
+}
+
 $vars = [];
 
 if (!$_POST) {
@@ -161,6 +168,9 @@ switch (parse_url($vars['REQUEST_URI'], \PHP_URL_PATH)) {
     case '/timeout-long':
         ignore_user_abort(false);
         sleep(1);
+        if ($fix67Log) {
+            file_put_contents($fix67Log, json_encode(['side' => 'server', 'uri' => $_SERVER['REQUEST_URI'], 'request_time' => $_SERVER['REQUEST_TIME_FLOAT'], 'first_byte' => microtime(true)])."\n", \FILE_APPEND | \LOCK_EX);
+        }
         while (true) {
             echo '<1>';
             @ob_flush();

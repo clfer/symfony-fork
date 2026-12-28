@@ -950,10 +950,16 @@ abstract class HttpClientTestCase extends TestCase
     {
         $client = $this->getHttpClient(__FUNCTION__);
 
+        $id = substr(strrchr(static::class, '\\'), 1).'-'.getmypid().'-'.bin2hex(random_bytes(3));
+        $info = [];
+        $h0 = hrtime(true);
         $start = microtime(true);
-        $client->request('GET', 'http://localhost:'.self::port().'/timeout-long');
+        $client->request('GET', 'http://localhost:'.self::port().'/timeout-long?fix67='.$id, ['on_progress' => static function ($now, $size, $i) use (&$info) { $info = $i; }]);
         $client = null;
         $duration = microtime(true) - $start;
+        if ($log = getenv('FIX67_LOG')) {
+            file_put_contents($log, json_encode(['side' => 'client', 'id' => $id, 't0' => $start, 'wall' => $duration, 'hr' => (hrtime(true) - $h0) / 1E9, 'end' => $start + $duration, 'start_time' => $info['start_time'] ?? null, 'dns' => $info['namelookup_time'] ?? null, 'connect' => $info['connect_time'] ?? null, 'ttfb' => $info['starttransfer_time'] ?? null])."\n", \FILE_APPEND | \LOCK_EX);
+        }
 
         $this->assertGreaterThan(1, $duration);
         $this->assertLessThan(4, $duration);
