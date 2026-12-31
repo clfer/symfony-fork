@@ -379,7 +379,9 @@ final class NativeResponse implements ResponseInterface, StreamableInterface
         }
 
         if (!$handles) {
+            $t0 = hrtime(true) / 1E9;
             usleep((int) (1E6 * $timeout));
+            $GLOBALS['sleeps'][] = [$timeout, hrtime(true) / 1E9 - $t0];
 
             return 0;
         }

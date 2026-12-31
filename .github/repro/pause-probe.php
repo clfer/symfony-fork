@@ -10,6 +10,7 @@ $rows = []; $end = hrtime(true) / 1E9 + $seconds; $start = hrtime(true) / 1E9;
 while (hrtime(true) / 1E9 < $end) {
     $group = [];
     for ($i = 0; $i < 5; ++$i) {
+        $GLOBALS['sleeps'] = [];
         $w = microtime(true); $t = hrtime(true);
         try {
             $r = $c->request('GET', 'http://localhost:8957/');
@@ -20,6 +21,9 @@ while (hrtime(true) / 1E9 < $end) {
         $sent = $r->getInfo('start_time') - $w;
         $a = hrtime(true); $s = stream_socket_client('tcp://127.0.0.1:8957'); $connect = (hrtime(true) - $a) / 1E9;
         $a = hrtime(true); fwrite($s, "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n"); fgets($s); $answer = (hrtime(true) - $a) / 1E9; fclose($s);
+        if ($sent > 0.3) {
+            printf("$label LATE sent %.4f sleeps asked>got: %s\n", $sent, implode(' ', array_map(fn ($x) => sprintf('%.5f>%.4f', ...$x), array_slice($GLOBALS['sleeps'], -6))));
+        }
         $group[] = $row = [$total, $sent, $r->getInfo('pretransfer_time'), $connect, $answer, hrtime(true) / 1E9 - $start];
         $rows[] = $row;
     }

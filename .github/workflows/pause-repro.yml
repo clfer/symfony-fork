@@ -86,11 +86,11 @@ jobs:
 
           Remove-Item -Path src\Symfony\Bridge\PhpUnit -Recurse
           rm src\Symfony\Component\HttpClient\phpunit.xml.dist
-          & php .github\repro\pause-probe.php ALONE 40
+          & php .github\repro\pause-probe.php ALONE 60
           $load = Start-Job -ScriptBlock {
             Set-Location $using:workingDir
             & php phpunit src\Symfony --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group network --exclude-group transient-on-windows 2>&1 | Out-Null
           }
           sleep 10
-          & php .github\repro\pause-probe.php LOAD 240
+          & php .github\repro\pause-probe.php LOAD 150
           exit 0
