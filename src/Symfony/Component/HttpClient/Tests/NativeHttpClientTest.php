@@ -210,11 +210,21 @@ class NativeHttpClientTest extends HttpClientTestCase
     #[TestWith(['POST', "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n"])]
     public function testIdleTimeoutBeforeTheEndOfTheHeadersIsATransportError(string $method, string $reply)
     {
-        $server = $this->startRespondAndCloseServer($reply, 5);
-        $response = $this->getHttpClient(__FUNCTION__)->request($method, 'http://'.$server->getOutput().'/', ['body' => 'POST' === $method ? 'foo=bar' : '', 'timeout' => 0.5]);
+        $server = stream_socket_server('tcp://127.0.0.1:0');
+        $url = 'http://'.stream_socket_get_name($server, false).'/';
+        $response = $this->getHttpClient(__FUNCTION__)->request($method, $url, [
+            'body' => 'POST' === $method ? 'foo=bar' : '',
+            'timeout' => 0.5,
+            'on_progress' => static function ($dlNow, $dlSize, $info) use ($server, $reply, &$connection) {
+                // Reply before the client starts to wait, so that only the end of the headers can be late
+                if ($info['connect_time'] && !$connection) {
+                    fwrite($connection = stream_socket_accept($server), $reply);
+                }
+            },
+        ]);
 
         $this->expectException(TransportException::class);
-        $this->expectExceptionMessage('Idle timeout reached for "http://'.$server->getOutput().'/".');
+        $this->expectExceptionMessage('Idle timeout reached for "'.$url.'".');
 
         $response->getStatusCode();
     }
@@ -323,9 +333,9 @@ class NativeHttpClientTest extends HttpClientTestCase
         yield ['foo:bar', ['Proxy-Authorization' => 'Basic '.base64_encode('user:pass')]];
     }
 
-    private function startRespondAndCloseServer(string $reply, int $delay = 0): Process
+    private function startRespondAndCloseServer(string $reply): Process
     {
-        $server = new Process([\PHP_BINARY, __DIR__.'/Fixtures/respond-and-close.php', (string) $delay], null, null, $reply);
+        $server = new Process([\PHP_BINARY, __DIR__.'/Fixtures/respond-and-close.php'], null, null, $reply);
         $server->start();
         $server->waitUntil(static fn ($type) => Process::OUT === $type);
 
