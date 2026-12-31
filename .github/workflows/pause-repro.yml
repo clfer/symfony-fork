@@ -13,7 +13,7 @@ jobs:
 
     runs-on: windows-2022
     timeout-minutes: 40
-    strategy: { matrix: { copy: [1, 2, 3, 4] } }
+    strategy: { matrix: { copy: [1, 2] } }
 
     env:
       COMPOSER_NO_INTERACTION: '1'
@@ -86,11 +86,21 @@ jobs:
 
           Remove-Item -Path src\Symfony\Bridge\PhpUnit -Recurse
           rm src\Symfony\Component\HttpClient\phpunit.xml.dist
-          & php .github\repro\pause-probe.php ALONE 60
           $load = Start-Job -ScriptBlock {
             Set-Location $using:workingDir
             & php phpunit src\Symfony --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group network --exclude-group transient-on-windows 2>&1 | Out-Null
           }
           sleep 10
-          & php .github\repro\pause-probe.php LOAD 150
+          $fail = 0; $n = 0; $end = (Get-Date).AddSeconds(200)
+          while ((Get-Date) -lt $end) {
+            $n++
+            foreach ($c in 'AsyncDecoratorTraitTest', 'NativeHttpClientTest') {
+              $out = & php phpunit "src\Symfony\Component\HttpClient\Tests\$c.php" --filter testPauseBeforeTheRequestIsSent 2>&1 | Out-String
+              if ($LASTEXITCODE -ne 0) { $fail++; Write-Host $out }
+            }
+            if ($n -eq 1) { Write-Host $out }
+          }
+          Write-Host "FIX RESULT: $fail failures in $n rounds of 2 classes"
+          & php phpunit src\Symfony\Component\HttpClient --exclude-group tty --exclude-group benchmark --exclude-group intl-data --exclude-group network --exclude-group transient-on-windows
+          Write-Host "SUITE RESULT: exit $LASTEXITCODE"
           exit 0
