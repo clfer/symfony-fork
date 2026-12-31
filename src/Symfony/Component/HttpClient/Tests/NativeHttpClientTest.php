@@ -15,9 +15,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Bridge\PhpUnit\Attribute\TimeSensitive;
 use Symfony\Bridge\PhpUnit\DnsMock;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\NativeHttpClient;
+use Symfony\Component\HttpClient\Response\NativeResponse;
 use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -29,6 +31,19 @@ class NativeHttpClientTest extends HttpClientTestCase
     protected function getHttpClient(string $testCase): HttpClientInterface
     {
         return new NativeHttpClient();
+    }
+
+    #[TimeSensitive]
+    #[TimeSensitive(NativeResponse::class)]
+    public function testPauseBeforeTheRequestIsSent()
+    {
+        $client = $this->getHttpClient(__FUNCTION__);
+
+        $time = hrtime(true);
+        $response = $client->request('GET', 'http://localhost:'.self::port().'/');
+        $response->getInfo('pause_handler')(0.1);
+        $this->assertSame(200, $response->getStatusCode());
+        $this->assertEqualsWithDelta(0.1, (hrtime(true) - $time) / 1E9, 0.01);
     }
 
     public function testStalledStreamAbortsUpload()
