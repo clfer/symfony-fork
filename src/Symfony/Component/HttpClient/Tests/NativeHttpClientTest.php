@@ -15,9 +15,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Bridge\PhpUnit\Attribute\TimeSensitive;
 use Symfony\Bridge\PhpUnit\DnsMock;
 use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpClient\NativeHttpClient;
+use Symfony\Component\HttpClient\Response\NativeResponse;
 use Symfony\Component\Process\PhpExecutableFinder;
 use Symfony\Component\Process\Process;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
@@ -45,6 +47,53 @@ class NativeHttpClientTest extends HttpClientTestCase
         $this->expectException(TransportException::class);
         $this->expectExceptionMessage('Failed to read the request body stream.');
         $client->request('POST', 'http://localhost:'.self::port().'/post', ['body' => $reader])->getStatusCode();
+    }
+
+    #[TimeSensitive]
+    #[TimeSensitive(NativeResponse::class)]
+    public function testPauseEndingRightBeforeWaitingForActivity()
+    {
+        $response = (new NativeHttpClient())->request('GET', 'http://localhost:'.self::port().'/');
+        $response->getInfo('pause_handler')(0.1);
+
+        $idleTime = \Closure::bind(static function () use ($response) {
+            self::perform($response->multi, [$response->id => $response]);
+            usleep(200000);
+            $time = hrtime(true);
+            self::select($response->multi, 1.0);
+
+            return (hrtime(true) - $time) / 1E9;
+        }, null, NativeResponse::class)();
+
+        $this->assertEqualsWithDelta(0.0, $idleTime, 0.001);
+        $this->assertSame(200, $response->getStatusCode());
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function testPendingRequestWhosePauseEndedDoesNotCauseBusyWaiting(bool $streamPendingRequest)
+    {
+        $progressCount = 0;
+        $client = new NativeHttpClient([], 1);
+        $active = $client->request('GET', 'http://localhost:'.self::port().'/timeout-body', [
+            'on_progress' => static function () use (&$progressCount) { ++$progressCount; },
+        ]);
+        $this->assertSame(200, $active->getStatusCode());
+
+        $pending = $client->request('GET', 'http://localhost:'.self::port().'/');
+        $pending->getInfo('pause_handler')(0.01);
+        foreach ($client->stream($pending, 0.001) as $chunk) {
+            $this->assertTrue($chunk->isTimeout());
+        }
+
+        foreach ($client->stream($streamPendingRequest ? [$active, $pending] : [$active]) as $response => $chunk) {
+            if ($response === $active && $chunk->isLast()) {
+                break;
+            }
+        }
+
+        $pending->cancel();
+        $this->assertLessThan(100, $progressCount);
     }
 
     public function testFailedBodyReadAbortsUpload()

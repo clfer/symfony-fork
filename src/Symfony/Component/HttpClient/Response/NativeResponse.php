@@ -260,6 +260,8 @@ final class NativeResponse implements ResponseInterface, StreamableInterface
     {
         foreach ($multi->openHandles as $i => [$pauseExpiry, $h, $dechunker, $onProgress]) {
             if (null === $h) {
+                // The requests that are still paused get their expiry back below
+                $multi->openHandles[$i][0] = null;
                 continue;
             }
 
@@ -345,15 +347,17 @@ final class NativeResponse implements ResponseInterface, StreamableInterface
                 continue;
             }
 
-            if ($maxHosts && $response->pauseExpiry <= hrtime(true) / 1E9 && $maxHosts > ($multi->hosts[parse_url($response->url, \PHP_URL_HOST)] ?? 0)) {
+            $isPaused = $response->pauseExpiry > hrtime(true) / 1E9;
+
+            if ($maxHosts && !$isPaused && $maxHosts > ($multi->hosts[parse_url($response->url, \PHP_URL_HOST)] ?? 0)) {
                 // Open the next pending request - this is a blocking operation so we do only one of them
                 $response->open();
                 $multi->sleep = false;
                 self::perform($multi);
                 $maxHosts = 0;
             } else {
-                // Create empty open handles to tell we still have pending requests
-                $multi->openHandles[$i] = [&$response->pauseExpiry, null, null, null];
+                // Create empty open handles to tell we still have pending requests, with an expiry only when select() has to wake up for it
+                $multi->openHandles[$i] = [$isPaused ? $response->pauseExpiry : null, null, null, null];
             }
         }
     }
@@ -368,11 +372,12 @@ final class NativeResponse implements ResponseInterface, StreamableInterface
         }
 
         $_ = $handles = [];
-        $now = null;
+        $now = hrtime(true) / 1E9;
 
         foreach ($multi->openHandles as [$pauseExpiry, $h]) {
-            if ($pauseExpiry && ($now ??= hrtime(true) / 1E9) < $pauseExpiry) {
-                $timeout = min($timeout, $pauseExpiry - $now);
+            if ($pauseExpiry && (null === $h || $now < $pauseExpiry)) {
+                // The pause of a pending request can end after perform() checked it
+                $timeout = min($timeout, max(0, $pauseExpiry - $now));
             } elseif (null !== $h) {
                 $handles[] = $h;
             }
